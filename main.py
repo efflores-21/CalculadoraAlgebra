@@ -71,6 +71,7 @@ from modulos._comun import (  # noqa: E402
     fuente,
     tarjeta,
 )
+from modulos.modulo_buscador_examen import PanelGuiaLateral, abrir_buscador_rapido  # noqa: E402
 from modulos.modulo_determinantes import ModuloDeterminantes  # noqa: E402
 from modulos.modulo_iterativos import ModuloIterativos  # noqa: E402
 from modulos.modulo_lu import ModuloLU  # noqa: E402
@@ -155,7 +156,7 @@ def buscar_modulos(consulta=""):
 
 
 class MenuPrincipal(ctk.CTk):
-    """Ventana única con navegación lateral y un área central dinámica."""
+    """Ventana única con navegación lateral, área central y panel de referencia."""
 
     def __init__(self):
         super().__init__()
@@ -169,12 +170,16 @@ class MenuPrincipal(ctk.CTk):
         self.configure(fg_color=COLOR["fondo"])
         self.grid_rowconfigure(0, weight=1)
         self.grid_columnconfigure(1, weight=1)
+        self.grid_columnconfigure(2, weight=0)
 
         self.paneles = {}
         self.inicio = None
         self._consulta_inicio = None
         self.modulo_activo = None
         self.consulta = ctk.StringVar(self, value="")
+        self._ventana_guia = None
+        self.bind("<Control-f>", lambda _e: self.abrir_guia_examen())
+
         self._construir_shell()
         self._mostrar_inicio()
         self.after(0, self._maximizar)
@@ -185,7 +190,6 @@ class MenuPrincipal(ctk.CTk):
             if sys.platform.startswith("win") or sys.platform.startswith("linux"):
                 self.state("zoomed")
         except (TclError, AttributeError):
-            # La geometría inicial sigue siendo utilizable en gestores sin zoom.
             pass
 
     def _construir_shell(self):
@@ -194,7 +198,7 @@ class MenuPrincipal(ctk.CTk):
         )
         self.sidebar.grid(row=0, column=0, sticky="nsew")
         self.sidebar.grid_propagate(False)
-        self.sidebar.grid_rowconfigure(5, weight=1)
+        self.sidebar.grid_rowconfigure(6, weight=1)
 
         marca = ctk.CTkFrame(self.sidebar, fg_color="transparent")
         marca.grid(row=0, column=0, sticky="ew", padx=18, pady=(22, 22))
@@ -217,26 +221,36 @@ class MenuPrincipal(ctk.CTk):
             corner_radius=RADIO["md"], font=fuente(14, negrita=True),
             command=self.mostrar_menu,
         )
-        self.boton_inicio.grid(row=1, column=0, sticky="ew", padx=14, pady=(0, 18))
+        self.boton_inicio.grid(row=1, column=0, sticky="ew", padx=14, pady=(0, 8))
+
+        self.boton_guia = ctk.CTkButton(
+            self.sidebar, text="⌕   Buscar", anchor="w", height=40,
+            corner_radius=RADIO["md"], font=fuente(13, negrita=True),
+            fg_color="transparent", border_width=1, border_color=COLOR["borde"],
+            text_color=COLOR["acento"], hover_color=COLOR["hover_claro"],
+            command=self.abrir_guia_examen,
+        )
+        self.boton_guia.grid(row=2, column=0, sticky="ew", padx=14, pady=(0, 16))
 
         etiqueta(self.sidebar, "HERRAMIENTAS", tamano=10, negrita=True, color="gris").grid(
-            row=2, column=0, sticky="w", padx=20, pady=(0, 9)
+            row=3, column=0, sticky="w", padx=20, pady=(0, 9)
         )
         self.busqueda = ctk.CTkEntry(
             self.sidebar, textvariable=self.consulta, placeholder_text="Buscar herramienta…",
             height=42, corner_radius=RADIO["md"], border_color=COLOR["borde"],
         )
-        self.busqueda.grid(row=3, column=0, sticky="ew", padx=14, pady=(0, 10))
+        self.busqueda.grid(row=4, column=0, sticky="ew", padx=14, pady=(0, 10))
         self.busqueda.bind("<KeyRelease>", self._actualizar_navegacion)
+        self.busqueda.bind("<Return>", self._buscar_desde_sidebar)
 
         self.navegacion = ctk.CTkScrollableFrame(
             self.sidebar, fg_color="transparent", corner_radius=0,
         )
-        self.navegacion.grid(row=4, column=0, rowspan=2, sticky="nsew", padx=8)
+        self.navegacion.grid(row=5, column=0, rowspan=2, sticky="nsew", padx=8)
         self._actualizar_navegacion()
 
         pie = ctk.CTkFrame(self.sidebar, fg_color="transparent")
-        pie.grid(row=6, column=0, sticky="ew", padx=20, pady=16)
+        pie.grid(row=7, column=0, sticky="ew", padx=20, pady=16)
         etiqueta(pie, "Aprende cada paso del cálculo", tamano=11, color="gris").pack(anchor="w")
         boton_texto(pie, "Salir", self.destroy, width=70).pack(anchor="w", pady=(8, 0))
 
@@ -244,6 +258,13 @@ class MenuPrincipal(ctk.CTk):
         self.area_principal.grid(row=0, column=1, sticky="nsew")
         self.area_principal.grid_rowconfigure(0, weight=1)
         self.area_principal.grid_columnconfigure(0, weight=1)
+
+        # Panel lateral derecho (oculto hasta seleccionar un tema/ejercicio)
+        self.panel_guia = PanelGuiaLateral(
+            self,
+            on_cambiar=self.abrir_guia_examen,
+            on_cerrar=self._ocultar_panel_guia,
+        )
 
     def _actualizar_navegacion(self, evento=None):
         destruidos = sum(contar_widgets_diagnostico(widget) for widget in self.navegacion.winfo_children()) if DIAGNOSTICO_UI else 0
@@ -289,8 +310,6 @@ class MenuPrincipal(ctk.CTk):
                 widget.grid_remove()
                 ocultos += contar_widgets_diagnostico(widget) if DIAGNOSTICO_UI else 1
             else:
-                # La vista de Inicio no conserva estado propio; se vuelve a
-                # construir al regresar, mientras los módulos quedan en caché.
                 destruidos += contar_widgets_diagnostico(widget) if DIAGNOSTICO_UI else 1
                 widget.destroy()
         if DIAGNOSTICO_UI:
@@ -378,6 +397,7 @@ class MenuPrincipal(ctk.CTk):
             despues = sum(contar_widgets_diagnostico(widget) for widget in self.inicio.winfo_children())
             registrar("dashboard_contenido", widgets_antes=antes, widgets_despues=despues,
                       widgets_creados=max(0, despues - antes), consulta=self.consulta.get())
+
     def _crear_acceso(self, parent, modulo):
         clave, titulo, descripcion = modulo
         caja = tarjeta(parent)
@@ -429,6 +449,35 @@ class MenuPrincipal(ctk.CTk):
     def mostrar_menu(self):
         """Regresa al dashboard sin cerrar la ventana ni perder entradas."""
         self._mostrar_inicio()
+
+    def activar_ejercicio_guia(self, item: dict):
+        """Abre el módulo correspondiente y muestra la referencia lateral."""
+        self.mostrar_modulo(item["clave_modulo"])
+        self.panel_guia.mostrar_ejercicio(item)
+        self.panel_guia.grid(row=0, column=2, sticky="nsew")
+
+    def _ocultar_panel_guia(self):
+        self.panel_guia.grid_remove()
+
+    def abrir_guia_examen(self, consulta_inicial=""):
+        """Abre (o trae al frente) el buscador."""
+        if self._ventana_guia is not None and self._ventana_guia.winfo_exists():
+            if consulta_inicial:
+                self._ventana_guia.buscador.establecer_consulta(consulta_inicial)
+            self._ventana_guia.lift()
+            self._ventana_guia.focus_force()
+            return
+        self._ventana_guia = abrir_buscador_rapido(
+            self,
+            on_seleccionar=self.activar_ejercicio_guia,
+            consulta_inicial=consulta_inicial,
+        )
+
+    def _buscar_desde_sidebar(self, evento=None):
+        """Si se escribe un número (1-131) en el sidebar y se presiona Enter, abre el buscador."""
+        texto = self.consulta.get().strip().lstrip("#")
+        if texto.isdigit() and 1 <= int(texto) <= 131:
+            self.abrir_guia_examen(consulta_inicial=texto)
 
 
 def contar_widgets_diagnostico(widget):
