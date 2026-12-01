@@ -359,7 +359,9 @@ class ModuloMatrices(ctk.CTkFrame):
                     f"j = {leer_entero(self.entry_fila_j, 'La fila j')}"
                 )
             panel_valores = Panel(self.tab_datos, titulo="Otros valores")
-            panel_valores.pack(fill="x", padx=8, pady=6)
+            # tab_datos ya usa grid (el marco de datos va en la fila 0): con pack Tk lanzaba
+            # TclError y «3. Escalar» y «9. Verificador» fallaban siempre.
+            panel_valores.grid(row=1, column=0, sticky="ew", padx=8, pady=6)
             etiqueta(panel_valores.contenido, " · ".join(valores), color="texto",
                      justify="left", anchor="w", wraplength=440).pack(anchor="w")
         self.caja_procedimiento.configure(state="normal")

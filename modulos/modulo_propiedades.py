@@ -303,6 +303,7 @@ TEOREMAS_TRANSPOSICION = (
     "(A + B)ᵀ = Aᵀ + Bᵀ",
     "(cA)ᵀ = cAᵀ",
     "(AB)ᵀ = BᵀAᵀ",
+    "(r(A + B))ᵀ = r(Aᵀ + Bᵀ)",
 )
 
 TEOREMAS_INVERSA_DETERMINANTE = (
@@ -562,6 +563,18 @@ def calcular_teorema_transposicion(teorema, A, B=None, c=None):
                       ("Bᵀ", transpuesta_b), ("Aᵀ", transpuesta_a),
                       ("BᵀAᵀ", derecha)])
         lado_izquierdo, lado_derecho = "(AB)ᵀ", "BᵀAᵀ"
+    elif teorema == TEOREMAS_TRANSPOSICION[4]:
+        # Combina las dos propiedades: (A + B)ᵀ = Aᵀ + Bᵀ y (rM)ᵀ = rMᵀ.
+        suma = suma_matrices(A, B)
+        escalada = multiplicar_escalar_matriz(c, suma)
+        izquierda = transponer_matriz(escalada)
+        transpuesta_a, transpuesta_b = transponer_matriz(A), transponer_matriz(B)
+        suma_transpuestas = suma_matrices(transpuesta_a, transpuesta_b)
+        derecha = multiplicar_escalar_matriz(c, suma_transpuestas)
+        pasos.extend([("A + B", suma), ("r(A + B)", escalada), ("(r(A + B))ᵀ", izquierda),
+                      ("Aᵀ", transpuesta_a), ("Bᵀ", transpuesta_b),
+                      ("Aᵀ + Bᵀ", suma_transpuestas), ("r(Aᵀ + Bᵀ)", derecha)])
+        lado_izquierdo, lado_derecho = "(r(A + B))ᵀ", "r(Aᵀ + Bᵀ)"
     else:
         raise ValueError("Seleccione un teorema de transposición válido.")
     return pasos, lado_izquierdo, izquierda, lado_derecho, derecha, izquierda == derecha
@@ -1657,11 +1670,11 @@ class ModuloPropiedades(ctk.CTkFrame):
             teorema = self.teorema_transposicion_var.get()
             A = self._leer_matriz_transposicion(self.entradas_A_transposicion, "A")
             B = None
-            if teorema in (TEOREMAS_TRANSPOSICION[1], TEOREMAS_TRANSPOSICION[3]):
+            if teorema in (TEOREMAS_TRANSPOSICION[1], TEOREMAS_TRANSPOSICION[3], TEOREMAS_TRANSPOSICION[4]):
                 B = self._leer_matriz_transposicion(self.entradas_B_transposicion, "B")
             c = None
-            if teorema == TEOREMAS_TRANSPOSICION[2]:
-                c = leer_fraccion(self.entries_dim_transposicion["at_c"], "El escalar c")
+            if teorema in (TEOREMAS_TRANSPOSICION[2], TEOREMAS_TRANSPOSICION[4]):
+                c = leer_fraccion(self.entries_dim_transposicion["at_c"], "El escalar c (r)")
             pasos, nombre_izq, lado_izq, nombre_der, lado_der, coincide = (
                 calcular_teorema_transposicion(teorema, A, B, c)
             )

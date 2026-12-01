@@ -489,7 +489,7 @@ class ModuloSistemas(ctk.CTkFrame):
         etiqueta_solucion.pack(fill="x", padx=14, pady=(0, 14))
         tarjeta_solucion.bind(
             "<Configure>",
-            lambda evento: etiqueta_solucion.configure(wraplength=max(180, evento.width - 32)),
+            lambda evento=None: evento and etiqueta_solucion.configure(wraplength=max(180, evento.width - 32)),
         )
 
     def _crear_matriz_resultado(self, parent, titulo, texto, filas):
@@ -574,7 +574,7 @@ class ModuloSistemas(ctk.CTkFrame):
                 etiqueta_texto.pack(fill="x", padx=13, pady=(0, 8))
                 parent.bind(
                     "<Configure>",
-                    lambda evento, widget=etiqueta_texto: widget.configure(
+                    lambda evento=None, widget=etiqueta_texto: evento and widget.configure(
                         wraplength=max(180, evento.width - 30)
                     ),
                     add="+",

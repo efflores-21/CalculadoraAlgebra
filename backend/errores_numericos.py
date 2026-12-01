@@ -42,25 +42,62 @@ def analizar_punto_flotante():
     }
 
 
-def propagar_error(x, delta_x):
-    """Compara el cambio real de sin(x)+x² con la linealización f'(x)·Δx."""
+def propagar_error(x, delta_x, expresion="sin(x) + x**2"):
+    """Compara el cambio real Δf = f(x+Δx) − f(x) con la aproximación diferencial df = f'(x)·Δx.
+
+    f(x) puede ser cualquier expresión permitida (por ejemplo x**3); su derivada se obtiene con SymPy.
+    """
+    # Import local: newton_raphson también usa este paquete y así se evita un ciclo de imports.
+    from backend.newton_raphson import preparar_funcion
+
     x, delta_x = _finito(x, "x"), _finito(delta_x, "La perturbación Δx")
     x_perturbado = x + delta_x
     if not math.isfinite(x_perturbado):
         raise ValueError("x + Δx excede el rango finito de float.")
-    try:
-        original = math.sin(x) + x ** 2
-        perturbado = math.sin(x_perturbado) + x_perturbado ** 2
-    except (ValueError, OverflowError) as error:
-        raise ValueError("La función no puede evaluarse finitamente para esos valores.") from error
+    preparada = preparar_funcion(expresion)
+    funcion = preparada["funcion"]
+    original, perturbado = funcion(x), funcion(x_perturbado)
     real = perturbado - original
-    derivada = math.cos(x) + 2 * x
+    derivada = preparada["evaluar_derivada"](x)
     aproximado = derivada * delta_x
     if not all(math.isfinite(valor) for valor in (original, perturbado, real, derivada, aproximado)):
         raise ValueError("El cálculo de propagación excede el rango finito de float.")
+    diferencia = abs(real - aproximado)
     return {"x": x, "delta_x": delta_x, "f_x": original, "f_perturbado": perturbado,
             "delta_y_real": real, "derivada": derivada, "delta_y_aproximado": aproximado,
-            "diferencia_absoluta": abs(real - aproximado)}
+            "diferencia_absoluta": diferencia, "expresion": preparada["expresion"],
+            "derivada_simbolica": preparada["derivada"],
+            "error_relativo_porcentual": diferencia / abs(real) * 100 if real != 0 else None}
+
+
+def serie_maclaurin_exp(x, tolerancia_porcentual, valor_verdadero=None, max_terminos=60):
+    """Aproxima eˣ = 1 + x + x²/2! + … agregando un término a la vez.
+
+    En cada paso calcula εt (%) contra el valor verdadero y εa (%) contra la aproximación
+    anterior; se detiene cuando εa < εs (desde el 2.º término), como en la guía del examen.
+    """
+    x = _finito(x, "x")
+    tolerancia = _finito(tolerancia_porcentual, "La tolerancia εs")
+    if tolerancia <= 0:
+        raise ValueError("La tolerancia εs debe ser positiva.")
+    verdadero = math.exp(x) if valor_verdadero in (None, "") else _finito(valor_verdadero, "El valor verdadero")
+    if verdadero == 0:
+        raise ValueError("El valor verdadero no puede ser 0: εt dividiría entre cero.")
+    filas, aproximacion, termino = [], 0.0, 1.0
+    for n in range(max_terminos):
+        if n > 0:
+            termino = termino * x / n  # xⁿ/n! a partir del término anterior, sin factoriales enormes
+        anterior = aproximacion
+        aproximacion += termino
+        if not math.isfinite(aproximacion):
+            raise ValueError("La serie excede el rango finito de float para ese x.")
+        error_verdadero = abs((verdadero - aproximacion) / verdadero) * 100
+        error_aprox = None if n == 0 or aproximacion == 0 else abs((aproximacion - anterior) / aproximacion) * 100
+        filas.append({"terminos": n + 1, "termino": termino, "aproximacion": aproximacion,
+                      "error_verdadero": error_verdadero, "error_aproximado": error_aprox})
+        if error_aprox is not None and error_aprox < tolerancia:
+            return {"x": x, "verdadero": verdadero, "tolerancia": tolerancia, "filas": filas, "convergio": True}
+    return {"x": x, "verdadero": verdadero, "tolerancia": tolerancia, "filas": filas, "convergio": False}
 
 
 def resumen_tipos_error():

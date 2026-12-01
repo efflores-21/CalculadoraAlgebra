@@ -160,31 +160,58 @@ def _paso_gauss_seidel(A, b, x):
     return nuevo
 
 
-def iterar(metodo, A, b, x0, tolerancia, max_iteraciones):
-    """
-    Ejecuta Jacobi o Gauss-Seidel con el criterio ‖x⁽ᵏ⁾ − x⁽ᵏ⁻¹⁾‖∞ ≤ ε.
+CRITERIO_NORMA, CRITERIO_PORCENTUAL = "norma", "porcentual"
 
-    Devuelve la tabla de iteraciones, la solución, el estado final y avisos.
-    `A` no debe tener ceros en la diagonal (se valida antes).
+
+def errores_porcentuales(nuevo, anterior):
+    """εa (%) de cada variable: |(xᵢ nuevo − xᵢ anterior) / xᵢ nuevo| · 100 (None si xᵢ nuevo = 0)."""
+    errores = []
+    for n, v in zip(nuevo, anterior):
+        if n != 0:
+            errores.append(abs((n - v) / n) * 100)
+        else:
+            # Sin división entre cero: si no cambió el error es 0; si cambió, no está definido.
+            errores.append(0.0 if v == 0 else None)
+    return errores
+
+
+def iterar(metodo, A, b, x0, tolerancia, max_iteraciones, criterio=CRITERIO_NORMA):
+    """
+    Ejecuta Jacobi o Gauss-Seidel.
+
+    Criterio «norma»: ‖x⁽ᵏ⁾ − x⁽ᵏ⁻¹⁾‖∞ ≤ ε. Criterio «porcentual» (el de la guía del examen):
+    el εa (%) de TODAS las variables debe ser < εs. Devuelve la tabla de iteraciones,
+    la solución, el estado final y avisos. `A` no debe tener ceros en la diagonal (se valida antes).
     """
     paso = _paso_jacobi if metodo == "jacobi" else _paso_gauss_seidel
     x, tabla, estado = x0[:], [], "maximo"
     for k in range(1, max_iteraciones + 1):
         try:
             nuevo = paso(A, b, x)
-            error = norma_infinito([n - v for n, v in zip(nuevo, x)])
+            error_norma = norma_infinito([n - v for n, v in zip(nuevo, x)])
         except OverflowError:
-            nuevo, error = [math.inf] * len(x), math.inf
-        if not all(math.isfinite(v) for v in nuevo) or not math.isfinite(error) or error > LIMITE_DIVERGENCIA:
+            nuevo, error_norma = [math.inf] * len(x), math.inf
+        if not all(math.isfinite(v) for v in nuevo) or not math.isfinite(error_norma) \
+                or error_norma > LIMITE_DIVERGENCIA:
             estado = "diverge"
             break
-        tabla.append({"k": k, "x": nuevo, "error": error})
+        porcentajes = errores_porcentuales(nuevo, x)
+        definidos = [e for e in porcentajes if e is not None]
+        if criterio == CRITERIO_PORCENTUAL:
+            # Se grafica el mayor εa; si ninguno está definido se usa 100 % (aún no hay comparación válida).
+            error = max(definidos) if definidos else 100.0
+            cumple = len(definidos) == len(porcentajes) and error < tolerancia
+        else:
+            error = error_norma
+            cumple = error_norma <= tolerancia
+        tabla.append({"k": k, "x": nuevo, "error": error, "error_norma": error_norma,
+                      "errores_porcentuales": porcentajes})
         x = nuevo
-        if error <= tolerancia:
+        if cumple:
             estado = "converge"
             break
     return {
-        "metodo": metodo, "tabla": tabla, "x": x, "iteraciones": len(tabla),
+        "metodo": metodo, "criterio": criterio, "tabla": tabla, "x": x, "iteraciones": len(tabla),
         "estado": estado, "residuo": residuo(A, x, b) if tabla else None,
         "error_creciente": _error_creciente(tabla),
     }
@@ -208,8 +235,10 @@ def solucion_referencia(A, b):
     return [reducida[i][n] for i in range(n)]
 
 
-def resolver(A, b, x0, tolerancia, max_iteraciones, reordenar=True):
+def resolver(A, b, x0, tolerancia, max_iteraciones, reordenar=True, criterio=CRITERIO_NORMA):
     """Valida, reordena si hace falta, ejecuta ambos métodos y los compara."""
+    if criterio not in (CRITERIO_NORMA, CRITERIO_PORCENTUAL):
+        raise ValueError("El criterio de parada debe ser «norma» o «porcentual».")
     A_float, b_float, x0, tolerancia = validar_datos(A, b, x0, tolerancia, max_iteraciones)
     orden, motivo = None, ""
     if reordenar:
@@ -220,11 +249,12 @@ def resolver(A, b, x0, tolerancia, max_iteraciones, reordenar=True):
         filas = ", ".join(f"a({i + 1},{i + 1})" for i in ceros)
         consejo = motivo if reordenar else "Activa «Reordenar si hace falta» para buscar otro orden de las ecuaciones."
         raise ValueError(f"Hay ceros en la diagonal principal ({filas}): no se puede dividir entre aᵢᵢ. {consejo}")
-    jacobi = iterar("jacobi", A_uso, b_uso, x0, tolerancia, max_iteraciones)
-    seidel = iterar("gauss_seidel", A_uso, b_uso, x0, tolerancia, max_iteraciones)
+    jacobi = iterar("jacobi", A_uso, b_uso, x0, tolerancia, max_iteraciones, criterio)
+    seidel = iterar("gauss_seidel", A_uso, b_uso, x0, tolerancia, max_iteraciones, criterio)
     referencia = solucion_referencia(A, b)
     return {
-        "A": A_uso, "b": b_uso, "x0": x0, "tolerancia": tolerancia, "orden": orden, "motivo_orden": motivo,
+        "A": A_uso, "b": b_uso, "x0": x0, "tolerancia": tolerancia, "criterio": criterio,
+        "orden": orden, "motivo_orden": motivo,
         "ceros_originales": ceros_en_diagonal(A_float), "dominancia": dominancia_por_filas(A_uso),
         "dominante": es_diagonal_dominante(A_uso), "jacobi": jacobi, "gauss_seidel": seidel,
         "referencia": referencia, "comparacion": comparar(jacobi, seidel, referencia),

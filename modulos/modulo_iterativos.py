@@ -13,7 +13,7 @@ import tkinter as tk
 import customtkinter as ctk
 
 from backend.matriz import formatear_valor, subindice
-from backend.metodos_iterativos import MAX_ITERACIONES, resolver
+from backend.metodos_iterativos import CRITERIO_NORMA, CRITERIO_PORCENTUAL, MAX_ITERACIONES, resolver
 from modulos._comun import (
     COLOR,
     Selector,
@@ -36,6 +36,8 @@ from modulos._comun import (
 )
 
 REORDENAR, NO_REORDENAR = "Reordenar si hace falta", "No reordenar"
+# La guía del examen para cuando el εa (%) de cada variable es menor que εs.
+CRITERIO_EXAMEN, CRITERIO_ABSOLUTO = "εa % < εs en cada variable (examen)", "‖Δx‖∞ ≤ ε (absoluto)"
 NOMBRES = {"jacobi": "Jacobi", "gauss_seidel": "Gauss-Seidel"}
 COLORES = {"jacobi": "#9DB8F5", "gauss_seidel": "#F4A261"}
 MAX_FILAS = 50
@@ -132,8 +134,10 @@ def _fila(valores, ancho=15):
 def _tabla(datos, resultado):
     """Tabla k, x₁…xₙ, error; con muchas iteraciones muestra las primeras y las últimas."""
     n = len(datos["A"])
-    lineas = [_fila(["k"] + [_x(i) for i in range(n)] + ["error ‖Δx‖∞"]),
-              _fila([0] + [_num(v) for v in datos["x0"]] + ["—"])]
+    porcentual = datos.get("criterio") == CRITERIO_PORCENTUAL
+    extra = [f"εa{subindice(i + 1)} (%)" for i in range(n)] if porcentual else ["error ‖Δx‖∞"]
+    lineas = [_fila(["k"] + [_x(i) for i in range(n)] + extra),
+              _fila([0] + [_num(v) for v in datos["x0"]] + ["—"] * len(extra))]
     filas = resultado["tabla"]
     if len(filas) > MAX_FILAS:
         mitad = MAX_FILAS // 2
@@ -145,13 +149,20 @@ def _tabla(datos, resultado):
         if fila is None:
             lineas.append(f"   …  {omitidas} iteraciones intermedias no se muestran  …")
             continue
-        lineas.append(_fila([fila["k"]] + [_num(v) for v in fila["x"]] + [f"{fila['error']:.3e}"]))
+        if porcentual:
+            errores = ["no def." if e is None else f"{e:.6f}" for e in fila["errores_porcentuales"]]
+        else:
+            errores = [f"{fila['error']:.3e}"]
+        lineas.append(_fila([fila["k"]] + [_num(v) for v in fila["x"]] + errores))
     return lineas
 
 
 def _estado(resultado, tolerancia):
     """Frase del estado final de un método."""
     if resultado["estado"] == "converge":
+        if resultado.get("criterio") == CRITERIO_PORCENTUAL:
+            return (f"Convergencia alcanzada en {resultado['iteraciones']} iteraciones ✓ "
+                    f"(εa de todas las variables < εs = {_num(tolerancia)} %)")
         return f"Convergencia alcanzada en {resultado['iteraciones']} iteraciones ✓ (error ≤ ε = {_num(tolerancia)})"
     if resultado["estado"] == "diverge":
         return (f"✗ El método diverge: en la iteración {resultado['iteraciones'] + 1} los valores crecieron "
@@ -234,7 +245,9 @@ def _texto_iteraciones(datos, metodo):
     """Presenta la trayectoria real de un método en su propia vista."""
     resultado = datos[metodo]
     lineas = [f"MÉTODO DE {NOMBRES[metodo].upper()}",
-              "Error por iteración: ||x⁽ᵏ⁾ − x⁽ᵏ⁻¹⁾||∞",
+              ("Error por variable: εa (%) = |(xᵢ nuevo − xᵢ anterior) / xᵢ nuevo| · 100; se detiene cuando "
+               "TODAS son menores que εs." if datos.get("criterio") == CRITERIO_PORCENTUAL
+               else "Error por iteración: ||x⁽ᵏ⁾ − x⁽ᵏ⁻¹⁾||∞"),
               "", *_tabla(datos, resultado), "",
               f"Estado: {_estado(resultado, datos['tolerancia'])}"]
     if resultado["residuo"] is not None:
@@ -303,6 +316,8 @@ class ModuloIterativos(ctk.CTkFrame):
         self.entry_n, self.entry_tol, self.entry_max = entradas["n"], entradas["tol"], entradas["max"]
         self.selector = Selector(contenido, [REORDENAR, NO_REORDENAR])
         self.selector.pack(anchor="w", padx=10, pady=(12, 0))
+        self.selector_criterio = Selector(contenido, [CRITERIO_EXAMEN, CRITERIO_ABSOLUTO])
+        self.selector_criterio.pack(anchor="w", padx=10, pady=(8, 0))
         casos = ctk.CTkFrame(contenido, fg_color="transparent")
         casos.pack(anchor="w", padx=10, pady=(12, 0))
         for nombre in CASOS:
@@ -313,7 +328,7 @@ class ModuloIterativos(ctk.CTkFrame):
         subtitulo(contenido, "Gráfica del error por iteración").pack(anchor="w", padx=10, pady=(18, 6))
         self.lienzo = tk.Canvas(contenido, height=260, background=COLOR["suave"], highlightthickness=0)
         self.lienzo.pack(fill="x", padx=10, pady=(0, 10))
-        self.lienzo.bind("<Configure>", lambda _evento: self.dibujar_grafica())
+        self.lienzo.bind("<Configure>", lambda _evento=None: self.dibujar_grafica())
         boton_primario(zonas.acciones, "Resolver con ambos métodos", self.calcular).pack(
             side="left", fill="x", expand=True, padx=(0, 8))
         boton_secundario(zonas.acciones, "Limpiar", self.limpiar, width=100, height=40).pack(side="left")
@@ -360,7 +375,9 @@ class ModuloIterativos(ctk.CTkFrame):
         """Valida, ejecuta Jacobi y Gauss-Seidel y muestra todo explicado."""
         try:
             A, b, x0, tolerancia, maximo = self._leer()
-            datos = resolver(A, b, x0, tolerancia, maximo, reordenar=self.selector.get() == REORDENAR)
+            criterio = CRITERIO_PORCENTUAL if self.selector_criterio.get() == CRITERIO_EXAMEN else CRITERIO_NORMA
+            datos = resolver(A, b, x0, tolerancia, maximo, reordenar=self.selector.get() == REORDENAR,
+                             criterio=criterio)
         except (ValueError, ZeroDivisionError, OverflowError) as error:
             mensaje_error(error)
             return
@@ -500,7 +517,8 @@ class ModuloIterativos(ctk.CTkFrame):
             lienzo.create_rectangle(izq + 10 + 130 * indice, 10, izq + 24 + 130 * indice, 18, fill=COLORES[metodo], outline="")
             lienzo.create_text(izq + 30 + 130 * indice, 14, text=NOMBRES[metodo], anchor="w", fill=COLOR["texto"], font=("Segoe UI", 10))
         lienzo.create_text((izq + ancho - der) / 2, alto - 10, text=f"iteración k (1 a {kmax})", fill=COLOR["gris"], font=("Segoe UI", 9))
-        lienzo.create_text(14, (arr + alto - aba) / 2, text="error ‖Δx‖∞", angle=90, fill=COLOR["gris"], font=("Segoe UI", 9))
+        rotulo = "mayor εa (%)" if self.ultimo.get("criterio") == CRITERIO_PORCENTUAL else "error ‖Δx‖∞"
+        lienzo.create_text(14, (arr + alto - aba) / 2, text=rotulo, angle=90, fill=COLOR["gris"], font=("Segoe UI", 9))
 
     def cargar_caso(self, nombre):
         """Carga uno de los tres casos de prueba de la guía y lo resuelve."""
@@ -512,6 +530,7 @@ class ModuloIterativos(ctk.CTkFrame):
         llenar(self.entradas_b, b)
         llenar(self.entradas_x0, x0)
         self.selector.set(reordenar)
+        self.selector_criterio.set(CRITERIO_ABSOLUTO)
         self.calcular()
 
     def limpiar(self):

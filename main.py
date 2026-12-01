@@ -71,6 +71,8 @@ from modulos._comun import (  # noqa: E402
     fuente,
     tarjeta,
 )
+from backend.ejercicios_examen import obtener as obtener_datos_examen  # noqa: E402
+from modulos.cargador_examen import cargar as cargar_ejercicio  # noqa: E402
 from modulos.modulo_buscador_examen import PanelGuiaLateral, abrir_buscador_rapido  # noqa: E402
 from modulos.modulo_determinantes import ModuloDeterminantes  # noqa: E402
 from modulos.modulo_iterativos import ModuloIterativos  # noqa: E402
@@ -178,7 +180,7 @@ class MenuPrincipal(ctk.CTk):
         self.modulo_activo = None
         self.consulta = ctk.StringVar(self, value="")
         self._ventana_guia = None
-        self.bind("<Control-f>", lambda _e: self.abrir_guia_examen())
+        self.bind("<Control-f>", lambda _e=None: self.abrir_guia_examen())
 
         self._construir_shell()
         self._mostrar_inicio()
@@ -264,6 +266,7 @@ class MenuPrincipal(ctk.CTk):
             self,
             on_cambiar=self.abrir_guia_examen,
             on_cerrar=self._ocultar_panel_guia,
+            on_cargar=self.cargar_datos_examen,
         )
 
     def _actualizar_navegacion(self, evento=None):
@@ -361,7 +364,7 @@ class MenuPrincipal(ctk.CTk):
         descripcion_inicio.pack(anchor="w", fill="x", pady=(8, 24))
         contenido.bind(
             "<Configure>",
-            lambda evento: descripcion_inicio.configure(wraplength=max(220, evento.width - 20)),
+            lambda evento=None: evento and descripcion_inicio.configure(wraplength=max(220, evento.width - 20)),
         )
 
         acceso = tarjeta(contenido)
@@ -423,7 +426,9 @@ class MenuPrincipal(ctk.CTk):
         )
         accion.grid(row=2, column=0, sticky="ew", padx=10, pady=(0, 9))
 
-        def ajustar_texto(evento):
+        def ajustar_texto(evento=None):
+            if evento is None:
+                return
             ancho_texto = max(100, evento.width - 36)
             titulo_etiqueta.configure(wraplength=ancho_texto)
             descripcion_etiqueta.configure(wraplength=ancho_texto)
@@ -451,10 +456,22 @@ class MenuPrincipal(ctk.CTk):
         self._mostrar_inicio()
 
     def activar_ejercicio_guia(self, item: dict):
-        """Abre el módulo correspondiente y muestra la referencia lateral."""
-        self.mostrar_modulo(item["clave_modulo"])
+        """Abre el módulo, deja cargados los datos del ejercicio (si los hay) y muestra la guía."""
+        datos = obtener_datos_examen(item.get("numero_buscado")) if "numero_buscado" in item else None
+        if datos and datos["cargas"]:
+            self.cargar_datos_examen(datos["modulo"], datos["cargas"][0])
+        else:
+            self.mostrar_modulo(datos["modulo"] if datos else item["clave_modulo"])
         self.panel_guia.mostrar_ejercicio(item)
         self.panel_guia.grid(row=0, column=2, sticky="nsew")
+
+    def cargar_datos_examen(self, modulo, carga):
+        """Llena las casillas del módulo con los datos de una parte del ejercicio (no resuelve)."""
+        try:
+            cargar_ejercicio(self, modulo, carga)
+        except Exception as error:  # noqa: BLE001 - un dato mal cargado no debe cerrar la calculadora
+            from tkinter import messagebox
+            messagebox.showerror("Guía del examen", f"No se pudieron cargar los datos: {error}")
 
     def _ocultar_panel_guia(self):
         self.panel_guia.grid_remove()

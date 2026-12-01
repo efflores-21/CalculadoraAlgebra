@@ -25,8 +25,17 @@ def iteraciones_teoricas(a, b, tolerancia):
     return max(0, math.ceil(exponente))
 
 
-def resolver_biseccion(expresion, a, b, tolerancia, max_iteraciones):
-    """Resuelve una raíz mediante bisección y devuelve resumen y tabla de pasos."""
+CRITERIO_ABSOLUTO, CRITERIO_PORCENTUAL = "absoluta", "porcentual"
+
+
+def resolver_biseccion(expresion, a, b, tolerancia, max_iteraciones, criterio=CRITERIO_ABSOLUTO):
+    """Resuelve una raíz mediante bisección y devuelve resumen y tabla de pasos.
+
+    Criterio «absoluta»: para cuando la cota (b − a)/2 ≤ tolerancia.
+    Criterio «porcentual» (el de la guía del examen): para cuando εa (%) < εs, desde la 2.ª iteración.
+    """
+    if criterio not in (CRITERIO_ABSOLUTO, CRITERIO_PORCENTUAL):
+        raise ValueError("El criterio de parada debe ser «absoluta» o «porcentual».")
     a, b = _finito(a, "El extremo a"), _finito(b, "El extremo b")
     tolerancia = _finito(tolerancia, "La tolerancia")
     if a >= b:
@@ -53,7 +62,7 @@ def resolver_biseccion(expresion, a, b, tolerancia, max_iteraciones):
             "error_absoluto_aprox": None, "error_relativo": None,
             "iteraciones_teoricas": teoricas, "motivo": "Raíz exacta en un extremo.",
             "alcanzada_tolerancia": True, "tabla": [], "advertencia": advertencia,
-            "aviso_discontinuidad": "",
+            "aviso_discontinuidad": "", "criterio": criterio, "error_porcentual_final": None,
         }
     if (fa < 0) == (fb < 0):
         raise ValueError(
@@ -79,12 +88,15 @@ def resolver_biseccion(expresion, a, b, tolerancia, max_iteraciones):
         error_relativo_aprox = (
             None if anterior is None or xr == 0 else abs((xr - anterior) / xr)
         )
+        # εa (%) = |(xr nuevo − xr anterior) / xr nuevo| · 100, como en la guía del examen.
+        porcentaje = None if error_relativo_aprox is None else error_relativo_aprox * 100
+        cumple_porcentual = criterio == CRITERIO_PORCENTUAL and porcentaje is not None and porcentaje < tolerancia
         detener = True
         if fr == 0:
             siguiente = (a_usado, b_usado)
             motivo = "Raíz exacta en aritmética de punto flotante."
             alcanzada = True
-        elif cota <= tolerancia:
+        elif criterio == CRITERIO_ABSOLUTO and cota <= tolerancia:
             siguiente = (a_usado, b_usado)
             motivo = "Se alcanzó la tolerancia mediante la cota del semiancho."
             alcanzada = True
@@ -95,21 +107,23 @@ def resolver_biseccion(expresion, a, b, tolerancia, max_iteraciones):
             motivo = ("Se llegó al límite de precisión de float: el intervalo ya no se puede dividir más, "
                       "así que la tolerancia pedida no se puede alcanzar.")
             alcanzada = False
-        elif (fa_usado < 0) != (fr < 0):
-            detener = False
-            siguiente = (a_usado, xr)
-            motivo = "Se conserva [a, xr] porque sus extremos tienen signos opuestos."
-            alcanzada = False
         else:
-            detener = False
-            siguiente = (xr, b_usado)
-            motivo = "Se conserva [xr, b] porque sus extremos tienen signos opuestos."
-            alcanzada = False
+            if (fa_usado < 0) != (fr < 0):
+                siguiente = (a_usado, xr)
+                motivo = "Se conserva [a, xr] porque sus extremos tienen signos opuestos."
+            else:
+                siguiente = (xr, b_usado)
+                motivo = "Se conserva [xr, b] porque sus extremos tienen signos opuestos."
+            detener = alcanzada = cumple_porcentual
+            if cumple_porcentual:
+                motivo = (f"εa = {porcentaje:.6f} % < εs = {tolerancia:g} %: se cumple el criterio de parada "
+                          "y xr es la raíz aproximada.")
         tabla.append({
             "k": k, "a": a_usado, "b": b_usado, "fa": fa_usado, "fb": fb_usado,
             "xr": xr, "fr": fr, "cota_error": cota,
             "error_absoluto_aprox": error_aprox,
             "error_relativo_aprox": error_relativo_aprox,
+            "error_porcentual": porcentaje,
             "intervalo_siguiente": siguiente,
             "decision": motivo,
         })
@@ -130,9 +144,12 @@ def resolver_biseccion(expresion, a, b, tolerancia, max_iteraciones):
         "raiz": xr, "f_raiz": fr, "iteraciones": len(tabla),
         "intervalo_final": intervalo_final, "cota_error": cota,
         "error_absoluto_aprox": tabla[-1]["error_absoluto_aprox"],
-        "error_relativo": None, "iteraciones_teoricas": teoricas,
+        "error_relativo": None,
+        # La fórmula teórica log₂((b−a)/E) solo aplica a la tolerancia absoluta.
+        "iteraciones_teoricas": teoricas if criterio == CRITERIO_ABSOLUTO else None,
         "motivo": motivo, "alcanzada_tolerancia": alcanzada,
-        "tabla": tabla, "advertencia": advertencia,
+        "tabla": tabla, "advertencia": advertencia, "criterio": criterio,
+        "error_porcentual_final": tabla[-1]["error_porcentual"],
         "aviso_discontinuidad": _aviso_discontinuidad(tabla, fa_inicial, fb_inicial),
     }
 

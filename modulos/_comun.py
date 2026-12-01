@@ -530,7 +530,7 @@ class _GestorRueda:
         for secuencia in self._SECUENCIAS:
             raiz.bind_all(
                 secuencia,
-                lambda evento, actual=secuencia: self._despachar(evento, actual),
+                lambda evento=None, actual=secuencia: evento and self._despachar(evento, actual),
                 add="+",
             )
 
@@ -603,10 +603,10 @@ class MarcoDesplazable(ctk.CTkFrame):
         self.interior = ctk.CTkFrame(self._lienzo, fg_color=color, corner_radius=0)
         self._ventana = self._lienzo.create_window(0, 0, window=self.interior, anchor="nw")
         self.interior.bind(
-            "<Configure>", lambda evento: self._diagnostico_configure(evento, "interior")
+            "<Configure>", lambda evento=None: self._diagnostico_configure(evento, "interior")
         )
         self._lienzo.bind(
-            "<Configure>", lambda evento: self._diagnostico_configure(evento, "canvas")
+            "<Configure>", lambda evento=None: self._diagnostico_configure(evento, "canvas")
         )
         self._gestor_rueda = _gestor_rueda(parent)
         self._gestor_rueda.registrar(self)
@@ -726,7 +726,7 @@ def entrada_numero(parent, ancho=62):
         font=fuente(TAMANO_TEXTO["cuerpo"]),
     )
     entry.insert(0, "0")
-    entry.bind("<FocusIn>", lambda evento, celda=entry: celda.select_range(0, "end"))
+    entry.bind("<FocusIn>", lambda evento=None, celda=entry: celda.select_range(0, "end"))
     return entry
 
 def etiqueta(parent, texto, tamano=12, color="gris", negrita=False, **opciones):
@@ -764,7 +764,7 @@ def campo(parent, texto, valor, ancho=70, al_enter=None, ayuda=None):
                      anchor="w", pady=(ESPACIADO["xxs"], 0)
                  )
     if al_enter is not None:
-        entry.bind("<Return>", lambda evento: al_enter())
+        entry.bind("<Return>", lambda evento=None: al_enter())
     return marco, entry
 
 def crear_controles(parent, especificacion, al_aplicar, texto_boton="Crear tabla"):
@@ -985,8 +985,10 @@ def _crear_guia(parent, pasos, nota, indicacion):
     texto.grid(row=fila, column=0, columnspan=2, sticky="w", padx=22, pady=(4, 22))
     textos_anchos.append(texto)
 
-    def ajustar(evento):
+    def ajustar(evento=None):
         """Reacomoda el texto de la guía al ancho disponible."""
+        if evento is None:
+            return
         # evento.width viene en píxeles reales; wraplength se da en unidades de
         # CustomTkinter, que después aplica la escala de la pantalla.
         ancho = evento.width / ctk.ScalingTracker.get_widget_scaling(guia)
@@ -1100,8 +1102,11 @@ def crear_estructura(
     respuesta.grid(row=1, column=0, sticky="ew", padx=18, pady=(0, 12), ipadx=14)
     corte = {"actual": 400}
 
-    def ajustar_respuesta(evento):
+    def ajustar_respuesta(evento=None):
         """Corta el texto de la respuesta según el ancho de la tarjeta."""
+        if evento is None:
+            # A veces Tk llama a los manejadores de <Configure> sin evento al recrear widgets.
+            return
         # Se mide la tarjeta y no la etiqueta: si la etiqueta se midiera a sí misma,
         # un texto largo la agranda, cambia el corte y se repite sin fin (la app se congela).
         ancho = max(int(evento.width / ctk.ScalingTracker.get_widget_scaling(derecha)) - 110, 200)

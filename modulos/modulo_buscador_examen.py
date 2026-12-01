@@ -3,17 +3,20 @@
 from __future__ import annotations
 import customtkinter as ctk
 
+from backend.ejercicios_examen import obtener as obtener_datos_examen
 from backend.guia_examen import buscar_ejercicios
-from modulos._comun import COLOR, RADIO, etiqueta, fuente, tarjeta
+from modulos._comun import COLOR, RADIO, etiqueta, fuente, fuente_mono, tarjeta
+
+ANCHO_PANEL, ANCHO_MINIMIZADO = 430, 58
 
 
 class PanelGuiaLateral(ctk.CTkFrame):
     """Panel derecho fijo que muestra la referencia paso a paso junto al módulo."""
 
-    def __init__(self, master, on_cambiar=None, on_cerrar=None, **kwargs):
+    def __init__(self, master, on_cambiar=None, on_cerrar=None, on_cargar=None, **kwargs):
         super().__init__(
             master,
-            width=335,
+            width=ANCHO_PANEL,
             fg_color=COLOR["fondo_secundario"],
             corner_radius=0,
             **kwargs,
@@ -21,6 +24,10 @@ class PanelGuiaLateral(ctk.CTkFrame):
         self.grid_propagate(False)
         self.on_cambiar = on_cambiar
         self.on_cerrar = on_cerrar
+        self.on_cargar = on_cargar
+        self.minimizado = False
+        self._datos = None
+        self._botones_carga = []
 
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(1, weight=1)
@@ -29,6 +36,16 @@ class PanelGuiaLateral(ctk.CTkFrame):
         barra = ctk.CTkFrame(self, fg_color="transparent")
         barra.grid(row=0, column=0, sticky="ew", padx=14, pady=(14, 8))
         barra.grid_columnconfigure(0, weight=1)
+        self.barra = barra
+
+        # Vista minimizada: solo una pestañita vertical para volver a abrir la guía.
+        self.boton_restaurar = ctk.CTkButton(
+            self, text="◀\nG\nU\nÍ\nA", width=42, height=150, corner_radius=RADIO["sm"],
+            fg_color=COLOR["primario"], hover_color=COLOR["interaccion"], text_color=COLOR["texto_acento"],
+            font=fuente(12, negrita=True), command=self.restaurar,
+        )
+        self.etiqueta_minimizada = ctk.CTkLabel(self, text="", font=fuente(11, negrita=True),
+                                                text_color=COLOR["gris"])
 
         self.lbl_encabezado = ctk.CTkLabel(
             barra,
@@ -56,6 +73,21 @@ class PanelGuiaLateral(ctk.CTkFrame):
 
         ctk.CTkButton(
             barra,
+            text="— Minimizar",
+            width=92,
+            height=28,
+            corner_radius=RADIO["sm"],
+            fg_color="transparent",
+            border_width=1,
+            border_color=COLOR["borde"],
+            text_color=COLOR["texto"],
+            hover_color=COLOR["hover_claro"],
+            font=fuente(11, negrita=True),
+            command=self.minimizar,
+        ).grid(row=0, column=2, padx=(0, 6))
+
+        ctk.CTkButton(
+            barra,
             text="✕",
             width=28,
             height=28,
@@ -65,7 +97,7 @@ class PanelGuiaLateral(ctk.CTkFrame):
             hover_color=COLOR["hover_claro"],
             font=fuente(12, negrita=True),
             command=self._cerrar,
-        ).grid(row=0, column=2)
+        ).grid(row=0, column=3)
 
         # Contenido desplazable
         self.scroll = ctk.CTkScrollableFrame(self, fg_color="transparent")
@@ -80,10 +112,115 @@ class PanelGuiaLateral(ctk.CTkFrame):
         if self.on_cerrar:
             self.on_cerrar()
 
+    def minimizar(self):
+        """Esconde la guía y deja solo una pestañita para reabrirla (no estorba al resolver)."""
+        self.minimizado = True
+        self.barra.grid_remove()
+        self.scroll.grid_remove()
+        self.configure(width=ANCHO_MINIMIZADO)
+        self.boton_restaurar.grid(row=0, column=0, padx=8, pady=(14, 6), sticky="n")
+        self.etiqueta_minimizada.grid(row=1, column=0, sticky="n")
+
+    def restaurar(self):
+        """Vuelve a mostrar la guía completa."""
+        self.minimizado = False
+        self.boton_restaurar.grid_remove()
+        self.etiqueta_minimizada.grid_remove()
+        self.configure(width=ANCHO_PANEL)
+        self.barra.grid()
+        self.scroll.grid()
+
+    def _cargar(self, indice):
+        """Pide a la ventana principal que llene las casillas con la parte elegida."""
+        if not self._datos or not self.on_cargar:
+            return
+        self.on_cargar(self._datos["modulo"], self._datos["cargas"][indice])
+        for i, boton in enumerate(self._botones_carga):
+            activo = i == indice
+            boton.configure(fg_color=COLOR["primario"] if activo else "transparent",
+                            text_color=COLOR["texto_acento"] if activo else COLOR["texto"])
+
+    def _seccion(self, fila, titulo, color_titulo):
+        caja = tarjeta(self.scroll)
+        caja.grid(row=fila, column=0, sticky="ew", padx=4, pady=5)
+        caja.grid_columnconfigure(0, weight=1)
+        ctk.CTkLabel(caja, text=titulo, font=fuente(11, negrita=True), text_color=color_titulo,
+                     anchor="w").grid(row=0, column=0, sticky="ew", padx=12, pady=(10, 4))
+        return caja
+
+    def _mostrar_datos_listos(self, item, datos):
+        """Secciones del ejercicio con datos cargados: partes, botón, papel y cómo leer la respuesta."""
+        self._datos = datos
+        self._botones_carga = []
+        numero = datos["numero"]
+        self.lbl_encabezado.configure(text=f"EJERCICIO #{numero}")
+        self.etiqueta_minimizada.configure(text=f"#{numero}")
+
+        resumen = tarjeta(self.scroll)
+        resumen.grid(row=0, column=0, sticky="ew", padx=4, pady=(0, 8))
+        resumen.grid_columnconfigure(0, weight=1)
+        color_badge = "#B45309" if datos["tipo"] == "Problema" else COLOR["acento"]
+        ctk.CTkLabel(resumen, text=f"  {datos['tipo']}  ·  {item['modulo']}  ", font=fuente(11, negrita=True),
+                     fg_color=color_badge, text_color=COLOR["texto_acento"],
+                     corner_radius=RADIO["sm"]).grid(row=0, column=0, sticky="w", padx=12, pady=(12, 6))
+        ctk.CTkLabel(resumen, text=item["tema"], font=fuente(13, negrita=True), text_color=COLOR["texto"],
+                     anchor="w", justify="left", wraplength=ANCHO_PANEL - 120).grid(
+            row=1, column=0, sticky="ew", padx=12, pady=(0, 12))
+
+        caja = self._seccion(1, "1. DATOS YA CARGADOS EN LAS CASILLAS", "#34D399")
+        if datos["cargas"]:
+            texto = ("Ya puse los valores. Solo revisa y pulsa el botón." if len(datos["cargas"]) == 1 else
+                     "Este ejercicio tiene varias partes o pasos. Ya cargué la primera; "
+                     "toca cada botón para cargar la siguiente:")
+            etiqueta(caja, texto, tamano=12, color="texto", wraplength=ANCHO_PANEL - 120, justify="left").grid(
+                row=1, column=0, sticky="ew", padx=12, pady=(0, 6))
+            for indice, carga in enumerate(datos["cargas"]):
+                boton = ctk.CTkButton(
+                    caja, text=carga["etiqueta"], height=30, anchor="w", corner_radius=RADIO["sm"],
+                    fg_color=COLOR["primario"] if indice == 0 else "transparent", border_width=1,
+                    border_color=COLOR["borde"], hover_color=COLOR["interaccion"],
+                    text_color=COLOR["texto_acento"] if indice == 0 else COLOR["texto"],
+                    font=fuente(12, negrita=True), command=lambda i=indice: self._cargar(i),
+                )
+                boton.grid(row=2 + indice, column=0, sticky="ew", padx=12, pady=2)
+                self._botones_carga.append(boton)
+            ctk.CTkLabel(caja, text="").grid(row=50, column=0, pady=2)
+        else:
+            etiqueta(caja, "Este ejercicio es de análisis: no hay que cargar datos. La respuesta está abajo.",
+                     tamano=12, color="texto", wraplength=ANCHO_PANEL - 120, justify="left").grid(
+                row=1, column=0, sticky="ew", padx=12, pady=(0, 12))
+
+        caja = self._seccion(2, "2. QUÉ BOTÓN PRESIONAR", "#FBBF24")
+        ctk.CTkLabel(caja, text=datos["boton"], font=fuente(12), text_color="#FDE68A", anchor="w",
+                     justify="left", wraplength=ANCHO_PANEL - 120).grid(row=1, column=0, sticky="ew", padx=12,
+                                                                     pady=(0, 12))
+
+        caja = self._seccion(3, "3. 📝 COPIA ESTO EN EL PAPEL", COLOR["acento"])
+        lineas = datos["papel"].split("\n")
+        papel = ctk.CTkTextbox(caja, font=fuente_mono(11), wrap="none", fg_color=COLOR["suave"],
+                               text_color=COLOR["texto"], height=min(560, 17 * len(lineas) + 24),
+                               border_width=0, corner_radius=RADIO["sm"])
+        papel.insert("1.0", datos["papel"])
+        papel.configure(state="disabled")
+        papel.grid(row=1, column=0, sticky="ew", padx=8, pady=(0, 10))
+
+        caja = self._seccion(4, "4. CÓMO LEER LA RESPUESTA", "#34D399")
+        ctk.CTkLabel(caja, text=item["respuesta_final"] + "\n\nCuando termines, pulsa «— Minimizar» para "
+                     "esconder esta guía.", font=fuente(12), text_color="#A7F3D0", anchor="w",
+                     justify="left", wraplength=ANCHO_PANEL - 120).grid(row=1, column=0, sticky="ew",
+                                                                     padx=12, pady=(0, 12))
+
     def mostrar_ejercicio(self, item: dict):
         """Renderiza las 4 secciones paso a paso del ejercicio seleccionado."""
         for widget in self.scroll.winfo_children():
             widget.destroy()
+        if self.minimizado:
+            self.restaurar()
+        datos = obtener_datos_examen(item.get("numero_buscado")) if "numero_buscado" in item else None
+        if datos:
+            self._mostrar_datos_listos(item, datos)
+            return
+        self._datos = None
 
         ini, fin = item["rango"]
         rango_txt = f"#{ini}" if ini == fin else f"#{ini}–#{fin}"
@@ -203,7 +340,7 @@ class BuscadorExamenFrame(ctk.CTkFrame):
             font=fuente(13),
         )
         self.entrada.grid(row=0, column=0, sticky="ew", padx=(0, 8))
-        self.entrada.bind("<KeyRelease>", lambda _e: self._actualizar_resultados())
+        self.entrada.bind("<KeyRelease>", lambda _e=None: self._actualizar_resultados())
         self.entrada.bind("<Return>", self._abrir_primer_resultado)
 
         ctk.CTkButton(
@@ -349,5 +486,5 @@ def abrir_buscador_rapido(master, on_seleccionar=None, consulta_inicial: str = "
     )
     frame.pack(fill="both", expand=True)
     ventana.buscador = frame
-    ventana.bind("<Escape>", lambda _e: ventana.destroy())
+    ventana.bind("<Escape>", lambda _e=None: ventana.destroy())
     return ventana

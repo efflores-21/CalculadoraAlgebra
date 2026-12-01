@@ -62,7 +62,8 @@ class PresentacionErroresNumericos(unittest.TestCase):
         )
         titulo, procedimiento = modulo.procedimientos[0]
         self.assertEqual(titulo, "Desarrollo de la propagación")
-        self.assertIn("f'(x) = cos(x) + 2x", procedimiento)
+        # La derivada ahora la obtiene SymPy para cualquier f(x) (ejercicio 106 de la guía usa x³).
+        self.assertIn("f'(x) = 2*x + cos(x)", procedimiento)
         self.assertIn("linealización de primer orden", procedimiento)
         self.assertFalse(modulo.errores)
 

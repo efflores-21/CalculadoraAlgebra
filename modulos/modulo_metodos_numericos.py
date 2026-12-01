@@ -6,12 +6,13 @@ import tkinter as tk
 
 import customtkinter as ctk
 
-from backend.biseccion import resolver_biseccion
+from backend.biseccion import CRITERIO_ABSOLUTO, CRITERIO_PORCENTUAL, resolver_biseccion
 from backend.errores_numericos import (
     analizar_punto_flotante,
     calcular_errores,
     propagar_error,
     resumen_tipos_error,
+    serie_maclaurin_exp,
 )
 from backend.graficador import muestrear_funcion
 from backend.newton_raphson import resolver_newton_raphson
@@ -19,6 +20,7 @@ from backend.notacion_posicional import binario_a_decimal, decimal_a_binario, de
 from modulos._comun import (
     COLOR,
     Panel,
+    Selector,
     TarjetaResultado,
     boton_primario,
     boton_secundario,
@@ -184,6 +186,16 @@ def _texto_procedimiento_newton(datos, indice):
     return "\n".join(lineas)
 
 
+CRITERIO_EXAMEN_BISECCION = "εa % < εs (guía del examen)"
+CRITERIO_COTA_BISECCION = "Tolerancia absoluta (cota)"
+
+
+def _signo_producto(fa, fr):
+    """Signo de f(xl)·f(xr): negativo → la raíz está en [xl, xr]."""
+    producto = fa * fr
+    return "0" if producto == 0 else ("− (raíz en [xl, xr])" if producto < 0 else "+ (raíz en [xr, xu])")
+
+
 class ModuloMetodosNumericos(ctk.CTkFrame):
     """Agrupa las actividades de métodos numéricos en pestañas de una misma pantalla."""
 
@@ -246,8 +258,14 @@ class ModuloMetodosNumericos(ctk.CTkFrame):
         self.b_expr = self._entrada(fila, "f(x)", "x**3 - 2*x - 5", 240)
         self.b_a = self._entrada(fila, "a", "2", 85)
         self.b_b = self._entrada(fila, "b", "3", 85)
-        self.b_tol = self._entrada(fila, "Tolerancia absoluta", "0.0001", 130)
+        self.b_tol = self._entrada(fila, "Tolerancia", "0.0001", 130)
         self.b_max = self._entrada(fila, "Máximo iteraciones", "100", 125)
+        fila_criterio = ctk.CTkFrame(marco, fg_color="transparent")
+        fila_criterio.pack(anchor="w", padx=12, pady=(2, 0))
+        etiqueta(fila_criterio, "Criterio de parada:", tamano=12, color="texto").pack(side="left", padx=(0, 8))
+        # La guía del examen para cuando εa (%) < εs; la tolerancia absoluta usa la cota (b − a)/2.
+        self.b_criterio = Selector(fila_criterio, [CRITERIO_EXAMEN_BISECCION, CRITERIO_COTA_BISECCION])
+        self.b_criterio.pack(side="left")
         acciones = ctk.CTkFrame(marco, fg_color="transparent")
         acciones.pack(anchor="w", padx=12, pady=5)
         boton_primario(acciones, "Resolver por bisección", self.calcular_biseccion, width=205).pack(side="left", padx=(0, 8))
@@ -274,7 +292,10 @@ class ModuloMetodosNumericos(ctk.CTkFrame):
         """Calcula la raíz y explica resumen, cota y trazabilidad de cada intervalo."""
         try:
             maximo = _leer_entero(self.b_max.get(), "El máximo de iteraciones")
-            datos = resolver_biseccion(self.b_expr.get(), self.b_a.get(), self.b_b.get(), self.b_tol.get(), maximo)
+            criterio = (CRITERIO_PORCENTUAL if self.b_criterio.get() == CRITERIO_EXAMEN_BISECCION
+                        else CRITERIO_ABSOLUTO)
+            datos = resolver_biseccion(self.b_expr.get(), self.b_a.get(), self.b_b.get(), self.b_tol.get(),
+                                       maximo, criterio)
         except (ValueError, OverflowError) as error:
             self._mostrar_error(error)
             return
@@ -297,11 +318,14 @@ class ModuloMetodosNumericos(ctk.CTkFrame):
         valores = (
             ("Raíz aproximada", numero(datos["raiz"])),
             ("Iteraciones realizadas", str(datos["iteraciones"])),
-            ("Iteraciones teóricas", str(datos["iteraciones_teoricas"])),
+            ("Iteraciones teóricas", "No aplica (criterio εa %)" if datos["iteraciones_teoricas"] is None
+             else str(datos["iteraciones_teoricas"])),
             ("Intervalo final", f"[{numero(datos['intervalo_final'][0])}, {numero(datos['intervalo_final'][1])}]"),
-            ("Cota de error final", numero(datos["cota_error"])),
+            ("εa final (%)", "—" if datos["error_porcentual_final"] is None
+             else f"{datos['error_porcentual_final']:.6f} %"),
             ("f(raíz aproximada)", numero(datos["f_raiz"])),
-            ("Tolerancia solicitada", numero(float(self.b_tol.get()))),
+            ("Tolerancia solicitada", numero(float(self.b_tol.get()))
+             + (" % (εs)" if datos["criterio"] == CRITERIO_PORCENTUAL else " (absoluta)")),
         )
         for columna in range(3):
             resumen.grid_columnconfigure(columna, weight=1, uniform="resumen_biseccion")
@@ -333,6 +357,7 @@ class ModuloMetodosNumericos(ctk.CTkFrame):
         ctk.CTkLabel(tarjeta_estado, text=estado, text_color=color_estado,
                      font=ctk.CTkFont(size=14, weight="bold")).pack(anchor="w", padx=12, pady=(0, 8))
         explicacion = (
+            datos["motivo"] if datos["alcanzada_tolerancia"] and datos["criterio"] == CRITERIO_PORCENTUAL else
             "Se alcanzó la tolerancia solicitada porque la cota del semiancho del intervalo final "
             "es menor o igual que la tolerancia establecida."
             if datos["alcanzada_tolerancia"] else
@@ -362,11 +387,13 @@ class ModuloMetodosNumericos(ctk.CTkFrame):
         contenedor.grid_columnconfigure(0, weight=1)
         tabla = ctk.CTkFrame(canvas, fg_color=COLOR["tarjeta"], width=1390)
         canvas.create_window((0, 0), window=tabla, anchor="nw")
-        tabla.bind("<Configure>", lambda _evento: canvas.configure(scrollregion=canvas.bbox("all")))
+        # _evento=None: a veces Tk invoca estos manejadores sin el evento al recrear la tabla
+        # (lanzaba TypeError «missing 1 required positional argument»).
+        tabla.bind("<Configure>", lambda _evento=None: canvas.configure(scrollregion=canvas.bbox("all")))
 
-        titulos = ("Iteración k", "a", "b", "f(a)", "f(b)", "Punto medio xr",
-                   "f(xr)", "Cota de error", "Error aproximado", "Intervalo siguiente")
-        anchos = (82, 120, 120, 125, 125, 145, 125, 135, 145, 250)
+        titulos = ("Iteración k", "xl (a)", "xu (b)", "f(xl)", "f(xu)", "Punto medio xr",
+                   "f(xr)", "Signo f(xl)·f(xr)", "εa (%)", "Intervalo siguiente")
+        anchos = (82, 120, 120, 125, 125, 145, 125, 140, 135, 250)
         for columna, (titulo, ancho) in enumerate(zip(titulos, anchos)):
             ctk.CTkLabel(tabla, text=titulo, width=ancho, height=42, anchor="center",
                          fg_color=COLOR["acento"], text_color=COLOR["texto"],
@@ -393,8 +420,9 @@ class ModuloMetodosNumericos(ctk.CTkFrame):
                 conservado = f"[xr, b] = [{numero(intervalo[0])}, {numero(intervalo[1])}]"
             celdas = (str(paso["k"]), numero(paso["a"]), numero(paso["b"]),
                       numero(paso["fa"]), numero(paso["fb"]), numero(paso["xr"]),
-                      numero(paso["fr"]), numero(paso["cota_error"]),
-                      numero(paso["error_absoluto_aprox"]), conservado)
+                      numero(paso["fr"]), _signo_producto(paso["fa"], paso["fr"]),
+                      "—" if paso.get("error_porcentual") is None else f"{paso['error_porcentual']:.6f}",
+                      conservado)
             fondo = COLOR["suave"] if fila % 2 == 0 else COLOR["tarjeta"]
             celdas_widgets = []
             for columna, (valor, ancho) in enumerate(zip(celdas, anchos)):
@@ -405,7 +433,7 @@ class ModuloMetodosNumericos(ctk.CTkFrame):
                 celdas_widgets.append((celda, fondo))
                 celda.bind(
                     "<Button-1>",
-                    lambda _evento, indice=paso["k"] - 1:
+                    lambda _evento=None, indice=paso["k"] - 1:
                         self._seleccionar_paso_biseccion(indice),
                 )
             self.b_filas_tabla[paso["k"] - 1] = celdas_widgets
@@ -449,7 +477,7 @@ class ModuloMetodosNumericos(ctk.CTkFrame):
         self.b_canvas = tk.Canvas(marco, height=330, background=COLOR["tarjeta"],
                                   highlightthickness=0, borderwidth=0)
         self.b_canvas.pack(fill="both", expand=True, padx=8, pady=(4, 8))
-        self.b_canvas.bind("<Configure>", lambda _evento: self._dibujar_grafica_biseccion())
+        self.b_canvas.bind("<Configure>", lambda _evento=None: self._dibujar_grafica_biseccion())
         self._dibujar_grafica_biseccion()
 
     def _cambiar_paso_biseccion(self, valor):
@@ -780,7 +808,7 @@ class ModuloMetodosNumericos(ctk.CTkFrame):
         anchos = (76, 130, 145, 145, 130, 150, 165, 170)
         tabla = ctk.CTkFrame(canvas, fg_color=COLOR["tarjeta"], width=sum(anchos))
         canvas.create_window((0, 0), window=tabla, anchor="nw")
-        tabla.bind("<Configure>", lambda _evento: canvas.configure(scrollregion=canvas.bbox("all")))
+        tabla.bind("<Configure>", lambda _evento=None: canvas.configure(scrollregion=canvas.bbox("all")))
         for columna, (titulo, ancho) in enumerate(zip(titulos, anchos)):
             ctk.CTkLabel(tabla, text=titulo, width=ancho, height=42, anchor="center",
                          fg_color=COLOR["acento"], text_color=COLOR["texto"],
@@ -828,7 +856,7 @@ class ModuloMetodosNumericos(ctk.CTkFrame):
                 )
                 celda.bind(
                     "<Button-1>",
-                    lambda _evento, indice=indice_paso:
+                    lambda _evento=None, indice=indice_paso:
                         self._seleccionar_paso_newton(indice, desde_tabla=True),
                 )
                 celdas_fila.append((celda, fondo))
@@ -880,7 +908,7 @@ class ModuloMetodosNumericos(ctk.CTkFrame):
         self.nr_info_paso.pack(fill="x", padx=12, pady=(9, 4))
         marco.bind(
             "<Configure>",
-            lambda evento: self.nr_info_paso.configure(
+            lambda evento=None: evento and self.nr_info_paso.configure(
                 wraplength=max(240, evento.width - 36)
             ),
             add="+",
@@ -902,7 +930,7 @@ class ModuloMetodosNumericos(ctk.CTkFrame):
         self.nr_canvas = tk.Canvas(marco, height=350, background=COLOR["tarjeta"],
                                    highlightthickness=0, borderwidth=0)
         self.nr_canvas.pack(fill="both", expand=True, padx=6, pady=(0, 8))
-        self.nr_canvas.bind("<Configure>", lambda _evento: self._dibujar_grafica_newton())
+        self.nr_canvas.bind("<Configure>", lambda _evento=None: self._dibujar_grafica_newton())
         self._dibujar_grafica_newton()
 
     def _navegar_paso_newton(self, desplazamiento):
@@ -1190,7 +1218,7 @@ class ModuloMetodosNumericos(ctk.CTkFrame):
             highlightthickness=0, height=420,
         )
         self.canvas.grid(row=1, column=0, sticky="nsew", padx=8, pady=(4, 8))
-        self.canvas.bind("<Configure>", lambda _evento: self._repintar_ultima_grafica())
+        self.canvas.bind("<Configure>", lambda _evento=None: self._repintar_ultima_grafica())
 
     def dibujar_grafica(self):
         """Muestrea la función y dibuja cuadrícula, ejes, curva y resultado de bisección."""
@@ -1467,16 +1495,21 @@ class ModuloMetodosNumericos(ctk.CTkFrame):
         self.e_resultado.contenido.grid_remove()
 
         panel_propagacion = Panel(
-            marco, titulo="Propagación de error · f(x) = sin(x) + x²",
-            descripcion="Compara el cambio real de la función con la aproximación lineal usando x en radianes y la perturbación Δx.",
+            marco, titulo="Propagación de error · cambio real vs. aproximación diferencial",
+            descripcion="Escribe cualquier f(x) (por ejemplo x**3). Compara Δf = f(x+Δx) − f(x) con df = f'(x)·Δx; "
+                        "las funciones trigonométricas usan radianes.",
         )
         panel_propagacion.grid(row=5, column=0, sticky="ew", padx=5, pady=5)
         entrada_propagacion = panel_propagacion.contenido
         entrada_propagacion.grid_columnconfigure((0, 1), weight=1, uniform="propagacion_campos")
+        self.e_f = self._campo_error(entrada_propagacion, "Función f(x)", "sin(x) + x**2", 0)
+        self.e_f.master.grid_configure(row=0, column=0, columnspan=2)
         self.e_x = self._campo_error(entrada_propagacion, "x (radianes)", "0.5", 0)
         self.e_dx = self._campo_error(entrada_propagacion, "Perturbación Δx", "0.01", 1)
+        for campo in (self.e_x, self.e_dx):
+            campo.master.grid_configure(row=1)
         boton_secundario(entrada_propagacion, "Calcular propagación", self.calcular_propagacion).grid(
-            row=1, column=0, columnspan=2, sticky="w", pady=(8, 0)
+            row=2, column=0, columnspan=2, sticky="w", pady=(8, 0)
         )
         self.e_resultado_propagacion = Panel(
             marco, titulo="Resultados de propagación",
@@ -1485,6 +1518,47 @@ class ModuloMetodosNumericos(ctk.CTkFrame):
         self.e_resultado_propagacion.grid(row=6, column=0, sticky="ew", padx=5, pady=(0, 8))
         self.e_resultado_propagacion.contenido.grid_columnconfigure((0, 1, 2), weight=1, uniform="propagacion_resultado")
         self.e_resultado_propagacion.contenido.grid_remove()
+
+        panel_serie = Panel(
+            marco, titulo="Serie de Maclaurin de eˣ · error verdadero y aproximado",
+            descripcion="eˣ = 1 + x + x²/2! + x³/3! + …  Agrega un término a la vez; εt usa el valor verdadero y "
+                        "εa la aproximación anterior. Se detiene cuando εa < εs.",
+        )
+        panel_serie.grid(row=7, column=0, sticky="ew", padx=5, pady=5)
+        entrada_serie = panel_serie.contenido
+        entrada_serie.grid_columnconfigure((0, 1, 2), weight=1, uniform="serie_campos")
+        self.s_x = self._campo_error(entrada_serie, "x", "0.5", 0)
+        self.s_tol = self._campo_error(entrada_serie, "Tolerancia εs (%)", "0.05", 1)
+        self.s_verdadero = self._campo_error(entrada_serie, "Valor verdadero (vacío = eˣ exacto)", "", 2)
+        boton_secundario(entrada_serie, "Calcular serie", self.calcular_serie).grid(
+            row=1, column=0, columnspan=3, sticky="w", pady=(8, 0)
+        )
+        # La pestaña usa grid: la caja se crea aquí y no con _caja_texto (que usa pack).
+        self.s_resultado = ctk.CTkTextbox(marco, height=260, wrap="none", font=ctk.CTkFont(family="Consolas", size=12))
+        self.s_resultado.grid(row=8, column=0, sticky="ew", padx=5, pady=(0, 8))
+
+    def calcular_serie(self):
+        """Tabla término a término de la serie de Maclaurin de eˣ con εt y εa."""
+        try:
+            datos = serie_maclaurin_exp(self.s_x.get(), self.s_tol.get(), self.s_verdadero.get().strip() or None)
+        except (ValueError, OverflowError) as error:
+            self._mostrar_error(error)
+            return
+        lineas = [f"Serie de Maclaurin: eˣ con x = {datos['x']:g}   ·   valor verdadero = {datos['verdadero']:.6f}"
+                  f"   ·   εs = {datos['tolerancia']:g} %", "",
+                  f"{'Términos':>8} {'Término agregado':>18} {'Aproximación':>14} {'εt (%)':>12} {'εa (%)':>12}"]
+        for fila in datos["filas"]:
+            error_aprox = "—" if fila["error_aproximado"] is None else f"{fila['error_aproximado']:.6f}"
+            lineas.append(f"{fila['terminos']:>8} {fila['termino']:>18.6f} {fila['aproximacion']:>14.6f} "
+                          f"{fila['error_verdadero']:>12.6f} {error_aprox:>12}")
+        ultima = datos["filas"][-1]
+        lineas.append("")
+        if datos["convergio"]:
+            lineas.append(f"Se detiene con {ultima['terminos']} términos: εa = {ultima['error_aproximado']:.6f} % < "
+                          f"εs = {datos['tolerancia']:g} %.  Aproximación: e^{datos['x']:g} ≈ {ultima['aproximacion']:.6f}")
+        else:
+            lineas.append("No se alcanzó εa < εs con el número máximo de términos.")
+        self._poner(self.s_resultado, "\n".join(lineas))
 
     @staticmethod
     def _campo_error(parent, titulo, inicial, columna):
@@ -1540,17 +1614,23 @@ class ModuloMetodosNumericos(ctk.CTkFrame):
     def calcular_propagacion(self):
         """Calcula cambio real, aproximación lineal y su diferencia absoluta."""
         try:
-            datos = propagar_error(self.e_x.get(), self.e_dx.get())
+            campo_f = getattr(self, "e_f", None)
+            expresion = (campo_f.get().strip() if campo_f is not None else "") or "sin(x) + x**2"
+            datos = propagar_error(self.e_x.get(), self.e_dx.get(), expresion)
         except (ValueError, OverflowError) as error:
             self._mostrar_error(error)
             return
+        relativo = ("no definido (Δf = 0)" if datos["error_relativo_porcentual"] is None
+                    else f"{datos['error_relativo_porcentual']:.6f} %")
         texto = (
+            f"Función: f(x) = {datos['expresion']}    Derivada (SymPy): f'(x) = {datos['derivada_simbolica']}\n"
+            f"x = {datos['x']:.12g},  Δx = {datos['delta_x']:.12g}\n"
             f"f(x) = {datos['f_x']:.12g}\n"
             f"f(x + Δx) = {datos['f_perturbado']:.12g}\n"
-            f"Cambio real Δy = f(x+Δx) − f(x) = {datos['delta_y_real']:.12g}\n"
-            f"f'(x) = cos(x) + 2x = {datos['derivada']:.12g}\n"
-            f"Cambio aproximado Δy ≈ f'(x)·Δx = {datos['delta_y_aproximado']:.12g}\n"
-            f"Diferencia absoluta = {datos['diferencia_absoluta']:.12g}\n"
+            f"Cambio exacto Δf = f(x+Δx) − f(x) = {datos['delta_y_real']:.12g}\n"
+            f"f'(x) = {datos['derivada']:.12g}\n"
+            f"Aproximación diferencial df = f'(x)·Δx = {datos['delta_y_aproximado']:.12g}\n"
+            f"Diferencia |Δf − df| = {datos['diferencia_absoluta']:.12g}   ({relativo} de Δf)\n"
             "La derivada proporciona una linealización de primer orden; suele aproximar mejor para perturbaciones pequeñas."
         )
         panel = self.e_resultado_propagacion

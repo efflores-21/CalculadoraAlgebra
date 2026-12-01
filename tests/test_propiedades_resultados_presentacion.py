@@ -259,7 +259,9 @@ class PresentacionResultadosPropiedades(unittest.TestCase):
         from modulos.modulo_propiedades import TEOREMAS_PRODUCTO, TEOREMAS_TRANSPOSICION
 
         self.assertEqual(len(TEOREMAS_PRODUCTO), 7)
-        self.assertEqual(len(TEOREMAS_TRANSPOSICION), 4)
+        # 4 originales + (r(A + B))ᵀ = r(Aᵀ + Bᵀ), que piden los ejercicios 66 y 67 de la guía del examen.
+        self.assertEqual(len(TEOREMAS_TRANSPOSICION), 5)
+        self.assertIn("(r(A + B))ᵀ = r(Aᵀ + Bᵀ)", TEOREMAS_TRANSPOSICION)
         self.assertEqual(len(TEOREMAS_INVERSA_DETERMINANTE), 6)
 
 
