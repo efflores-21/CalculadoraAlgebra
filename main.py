@@ -71,6 +71,7 @@ from modulos._comun import (  # noqa: E402
     fuente,
     tarjeta,
 )
+from modulos.autocargador_ejercicios import cargar_ejercicio_en_modulo  # noqa: E402
 from modulos.modulo_buscador_examen import PanelGuiaLateral, abrir_buscador_rapido  # noqa: E402
 from modulos.modulo_determinantes import ModuloDeterminantes  # noqa: E402
 from modulos.modulo_iterativos import ModuloIterativos  # noqa: E402
@@ -451,8 +452,12 @@ class MenuPrincipal(ctk.CTk):
         self._mostrar_inicio()
 
     def activar_ejercicio_guia(self, item: dict):
-        """Abre el módulo correspondiente y muestra la referencia lateral."""
-        self.mostrar_modulo(item["clave_modulo"])
+        """Abre el módulo correspondiente, precarga los datos y muestra la referencia lateral."""
+        clave = item["clave_modulo"]
+        self.mostrar_modulo(clave)
+        num = item.get("numero_buscado") or item["rango"][0]
+        instancia = self.paneles.get(clave)
+        cargar_ejercicio_en_modulo(instancia, num)
         self.panel_guia.mostrar_ejercicio(item)
         self.panel_guia.grid(row=0, column=2, sticky="nsew")
 
